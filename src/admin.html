@@ -230,9 +230,13 @@ details>summary{cursor:pointer;font-weight:600}
     opts.headers = Object.assign({ "x-api-key": KEY }, opts.headers || {});
     if (opts.body && typeof opts.body !== "string") { opts.body = JSON.stringify(opts.body); opts.headers["content-type"] = "application/json"; }
     var r = await fetch(path, opts);
-    var d = await r.json().catch(function () { return {}; });
-    if (r.status === 401) { lock("Wrong or missing key."); throw new Error("Wrong key"); }
-    if (!r.ok) throw new Error(d.error || ("Error " + r.status));
+    var d = await r.json().catch(function () { return null; });
+    if (r.status === 401 && d) { lock("Wrong or missing key."); throw new Error("Wrong key"); }
+    if (!r.ok) {
+      if (d && d.error) throw new Error(d.error);
+      if (r.status === 502 || r.status === 503 || r.status === 504) throw new Error("The server did not answer (error " + r.status + "). It may be restarting after a deploy: wait a minute and try again. If it keeps happening, check the logs in Coolify.");
+      throw new Error("Error " + r.status);
+    }
     return d;
   }
 
