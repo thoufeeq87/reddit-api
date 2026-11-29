@@ -87,6 +87,7 @@ details>summary{cursor:pointer;font-weight:600}
     <div id="budtext"></div>
     <div class="bar"><i id="budbar" style="width:0"></i></div>
     <div id="titletext" class="mute"></div>
+    <div class="row" style="align-items:center;margin:.35rem 0 .7rem"><span id="billed" class="mute"></span><button type="button" class="ghost" id="billrefresh" style="padding:.2rem .6rem">Refresh</button></div>
     <form id="limform" class="row">
       <label>Most requests per month<input id="l-cap" type="number" min="0" max="100000" style="width:130px"></label>
       <label>Skip a source if it ran in the last (hours)<input id="l-hours" type="number" min="0" max="720" style="width:130px"></label>
@@ -221,6 +222,7 @@ details>summary{cursor:pointer;font-weight:600}
     if (d < 86400) return Math.round(d / 3600) + " h ago";
     return Math.round(d / 86400) + " d ago";
   }
+  function usd(n) { n = Number(n) || 0; return n < 1 ? n.toFixed(4) : n.toFixed(2); }
   function agoIso(iso) { return iso ? ago(Date.parse(iso) / 1000) : "never"; }
 
   async function api(path, opts) {
@@ -261,7 +263,24 @@ details>summary{cursor:pointer;font-weight:600}
     if (document.activeElement !== $("l-cap")) $("l-cap").value = LIM.monthly_cap_requests;
     if (document.activeElement !== $("l-hours")) $("l-hours").value = LIM.min_hours_between_runs;
     if (document.activeElement !== $("l-titles")) $("l-titles").value = LIM.title_monthly_cap;
-    $("titletext").textContent = "Title ideas this month: " + LIM.title_runs_this_month + " of " + LIM.title_monthly_cap + " runs used." + (LIM.title_ai_ready ? "" : " The AI key (ANTHROPIC_API_KEY) is not set yet, so the button will not work.");
+    loadBilled(false);
+    $("titletext").textContent = "Title ideas this month: " + LIM.title_runs_this_month + " of " + LIM.title_monthly_cap + " runs used, about $" + usd(LIM.title_cost_this_month_usd) + " estimated AI cost (" + (LIM.title_tokens_this_month || 0).toLocaleString() + " tokens)." + (LIM.title_ai_ready ? "" : " The AI key (ANTHROPIC_API_KEY) is not set yet, so the button will not work.");
+  }
+  async function loadBilled(refresh) {
+    var el1 = $("billed"), btn = $("billrefresh");
+    btn.disabled = true;
+    if (refresh) el1.textContent = "Asking Anthropic...";
+    try {
+      var b = await api("/billing" + (refresh ? "?refresh=1" : ""));
+      if (!b.available) { el1.textContent = "Exact cost from Anthropic: " + b.error; el1.style.color = ""; }
+      else {
+        var t = "Billed by Anthropic this month" + (b.key_name ? " (key " + b.key_name + ")" : "") + ": $" + usd(b.month_usd) + " before credits, " + (b.requests || 0) + " request(s).";
+        if (b.data_refreshed_at) t += " Anthropic's data is from " + agoIso(b.data_refreshed_at) + ".";
+        if (b.error) t += " " + b.error;
+        el1.textContent = t; el1.style.color = b.error ? "#c0392b" : "";
+      }
+    } catch (e) { el1.textContent = "Exact cost from Anthropic: " + e.message; }
+    btn.disabled = false;
   }
   async function saveLimits(ev) {
     ev.preventDefault();
@@ -276,7 +295,7 @@ details>summary{cursor:pointer;font-weight:600}
     var u = await api("/usage");
     var box = $("chips"); box.textContent = "";
     [[u.stored.posts, "posts saved"], [u.stored.subreddits, "subreddits"], [u.requests_last_30_days, "requests, 30 days"],
-     ["$" + u.estimated_cost_usd_last_30_days.toFixed(4), "estimated cost, 30 days"], [u.last_sync ? agoIso(u.last_sync) : "not yet", "last sync (since restart)"]]
+     ["$" + u.estimated_cost_usd_last_30_days.toFixed(4), "Reddit data cost, 30 days"], ["$" + usd(u.title_cost_usd_total), "AI title cost, estimate"], [u.last_sync ? agoIso(u.last_sync) : "not yet", "last sync (since restart)"]]
       .forEach(function (c) { box.appendChild(el("div", { class: "chip" }, [el("b", { text: String(c[0]) }), el("span", { text: c[1] })])); });
   }
 
@@ -427,7 +446,7 @@ details>summary{cursor:pointer;font-weight:600}
       body.appendChild(el("div", { class: "raw", text: r.raw_text || "" }));
     }
     var tok = (r.input_tokens || 0) + (r.output_tokens || 0);
-    $("mmeta").textContent = (r.comments_used || 0) + " comment(s) used, " + tok.toLocaleString() + " AI tokens, " + (r.model || "") + ", " + (r.created_at ? agoIso(r.created_at) : "");
+    $("mmeta").textContent = (r.comments_used || 0) + " comment(s) used, " + tok.toLocaleString() + " AI tokens, about $" + usd(r.cost_usd) + " (estimate), " + (r.model || "") + ", " + (r.created_at ? agoIso(r.created_at) : "");
     $("mfoot").hidden = false;
     msg("mmsg", r.note || "", r.note ? "err" : "");
   }
@@ -481,6 +500,7 @@ details>summary{cursor:pointer;font-weight:600}
   $("f-kind").addEventListener("change", syncForm);
   $("addform").addEventListener("submit", addSource);
   $("limform").addEventListener("submit", saveLimits);
+  $("billrefresh").addEventListener("click", function () { loadBilled(true); });
   $("syncall").addEventListener("click", function () { doSync(0); });
   $("tab-sources").addEventListener("click", function () { tab("sources"); });
   $("tab-posts").addEventListener("click", function () { tab("posts"); });

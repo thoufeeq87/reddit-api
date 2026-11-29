@@ -28,7 +28,17 @@ export const ANTHROPIC_API_KEY = Bun.env.ANTHROPIC_API_KEY || "";
 export const ANTHROPIC_BASE = (Bun.env.ANTHROPIC_BASE || "https://api.anthropic.com").replace(/\/$/, "");
 export const TITLE_MODEL = Bun.env.TITLE_MODEL || "claude-sonnet-5-5";
 // Hard stop on AI runs per calendar month (can also be changed in the dashboard).
+// Used only to show an estimated cost in the dashboard (US dollars per million tokens). Claude Sonnet 5.5 is 2 and 10.
+// If you change TITLE_MODEL, set these to that model's prices.
+export const TITLE_PRICE_IN = Number(Bun.env.TITLE_PRICE_INPUT_PER_MTOK || 2);
+export const TITLE_PRICE_OUT = Number(Bun.env.TITLE_PRICE_OUTPUT_PER_MTOK || 10);
 export const TITLE_MONTHLY_MAX = Number(Bun.env.TITLE_MONTHLY_MAX || 100);
 // How much of the thread is sent to the AI (keeps each run small and cheap).
 export const COMMENTS_FETCH = Number(Bun.env.COMMENTS_FETCH || 40);
 export const COMMENTS_MAX_CHARS = Number(Bun.env.COMMENTS_MAX_CHARS || 9000);
+
+// Exact billing from Anthropic (optional). Needs an Admin API key, created in the Claude Console and kept only in Coolify.
+export const ANTHROPIC_ADMIN_KEY = Bun.env.ANTHROPIC_ADMIN_KEY || "";
+// Normally found automatically from ANTHROPIC_API_KEY. Set one of these only if the dashboard says it cannot find the key.
+export const ANTHROPIC_KEY_ID = Bun.env.ANTHROPIC_KEY_ID || "";
+export const ANTHROPIC_KEY_NAME = Bun.env.ANTHROPIC_KEY_NAME || "";

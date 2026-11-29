@@ -119,6 +119,16 @@ export async function titleRunsThisMonth(): Promise<number> {
   return r[0].n;
 }
 
+// Tokens used by title runs, this month and in total, so the dashboard can show an estimated cost.
+export async function titleTokens() {
+  const r = await db`select
+    coalesce(sum(input_tokens) filter (where created_at >= date_trunc('month', now())), 0)::bigint as in_m,
+    coalesce(sum(output_tokens) filter (where created_at >= date_trunc('month', now())), 0)::bigint as out_m,
+    coalesce(sum(input_tokens), 0)::bigint as in_all, coalesce(sum(output_tokens), 0)::bigint as out_all
+    from title_ideas`;
+  return { inMonth: Number(r[0].in_m), outMonth: Number(r[0].out_m), inAll: Number(r[0].in_all), outAll: Number(r[0].out_all) };
+}
+
 export async function getSetting(key: string): Promise<string | null> {
   const r = await db`select value from settings where key = ${key}`;
   return r.length ? r[0].value : null;

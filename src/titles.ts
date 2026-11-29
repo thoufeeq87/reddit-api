@@ -1,6 +1,6 @@
 // "Generate title ideas": reads the post and its top comments, asks Claude for 5 titles, saves the answer.
 // Nothing here runs until someone clicks the button (POST /posts/:id/titles).
-import { ANTHROPIC_API_KEY, ANTHROPIC_BASE, COMMENTS_FETCH, COMMENTS_MAX_CHARS, TITLE_MODEL } from "./config";
+import { ANTHROPIC_API_KEY, ANTHROPIC_BASE, COMMENTS_FETCH, COMMENTS_MAX_CHARS, TITLE_MODEL, TITLE_PRICE_IN, TITLE_PRICE_OUT } from "./config";
 import { db, deleteSetting, getLimits, getSetting, putSetting, titleRunsThisMonth, usedThisMonth } from "./db";
 import { DEFAULT_PROMPT, FORMAT_RULES } from "./prompt";
 import { fetchComments, RaError } from "./redditapis";
@@ -9,6 +9,9 @@ import { errText, jv, sleep } from "./util";
 export class TitleError extends Error {
   constructor(message: string, public status = 500) { super(message); }
 }
+
+// Estimated AI cost in US dollars from token counts (list price; the Anthropic Console has the real bill).
+export const costUsd = (inTok: number, outTok: number) => Math.round(((inTok * TITLE_PRICE_IN + outTok * TITLE_PRICE_OUT) / 1e6) * 1e6) / 1e6;
 
 export type Comment = { author: string; score: number; depth: number; body: string };
 export type Title = { n: number; title: string; why: string };
@@ -140,7 +143,7 @@ const inFlight = new Set<string>();
 export async function latestTitles(postId: string) {
   const r = await db`select id, created_at, model, titles, raw_text, comments_used, note, input_tokens, output_tokens from title_ideas where post_id = ${postId} order by created_at desc, id desc limit 1`;
   if (!r.length) return null;
-  return { ...r[0], titles: jv(r[0].titles) };
+  return { ...r[0], titles: jv(r[0].titles), cost_usd: costUsd(r[0].input_tokens, r[0].output_tokens) };
 }
 
 export async function generateTitles(postId: string, regenerate: boolean) {
@@ -177,7 +180,7 @@ export async function generateTitles(postId: string, regenerate: boolean) {
     const ins = await db`insert into title_ideas (post_id, model, titles, raw_text, comments_used, note, input_tokens, output_tokens)
       values (${postId}, ${TITLE_MODEL}, ${JSON.stringify(titles)}::text::jsonb, ${ai.text}, ${list.length}, ${note || null}, ${ai.inTok}, ${ai.outTok})
       returning id, created_at`;
-    return { id: ins[0].id, created_at: ins[0].created_at, model: TITLE_MODEL, titles, raw_text: ai.text, comments_used: list.length, note: note || null, input_tokens: ai.inTok, output_tokens: ai.outTok, cached: false };
+    return { id: ins[0].id, created_at: ins[0].created_at, model: TITLE_MODEL, titles, raw_text: ai.text, comments_used: list.length, note: note || null, input_tokens: ai.inTok, output_tokens: ai.outTok, cost_usd: costUsd(ai.inTok, ai.outTok), cached: false };
   } finally {
     inFlight.delete(postId);
   }

@@ -19,6 +19,9 @@ Postgres database, and lets n8n or my websites ask for them with a secret key.
 | `SEED_DEFAULTS` | no | `false` to start with an empty source list |
 | `ANTHROPIC_API_KEY` | for title ideas | Key from console.anthropic.com (needs a little credit). Without it everything else still works, only the title button does not |
 | `TITLE_MODEL` | no | AI model for titles. Default `claude-sonnet-5-5` (use `claude-haiku-4-5-20251001` for the cheapest) |
+| `TITLE_PRICE_INPUT_PER_MTOK`, `TITLE_PRICE_OUTPUT_PER_MTOK` | no | Dollars per million tokens, only used to show the estimated AI cost. Defaults 2 and 10 (Sonnet 5.5). Change them if you change `TITLE_MODEL` |
+| `ANTHROPIC_ADMIN_KEY` | no | Admin API key (starts `sk-ant-admin01-`) from the Claude Console, kept only in Coolify. Lets the dashboard show the exact amount Anthropic billed this key. Without it the dashboard shows an estimate only |
+| `ANTHROPIC_KEY_NAME` or `ANTHROPIC_KEY_ID` | no | Only if the dashboard cannot find this service's key by itself |
 | `TITLE_MONTHLY_MAX` | no | Hard cap on title-idea runs per month. Default 100. Can be changed in the dashboard |
 | `COMMENTS_FETCH` | no | How many top comments to read per post. Default 40 |
 | `PORT` | no | Default 3000 |
@@ -54,6 +57,7 @@ A monthly cap on runs protects your credits (Spending limits card).
   - or a search: `{"kind":"search","query":"ai agents for solo founders","sort":"top","t":"week"}`
 - `POST /sync` (all enabled sources) or `POST /sync?source=3`
 - `GET /usage` (requests made and estimated cost)
+- `GET /billing` (exact amount Anthropic billed this service's key this month; needs `ANTHROPIC_ADMIN_KEY`; `?refresh=1` asks again)
 - `GET /settings`, `PUT /settings` (`monthly_cap_requests`, `min_hours_between_runs`)
 - `POST /sync?force=1` ignores the minimum gap (still obeys the monthly cap)
 
@@ -70,6 +74,7 @@ src/seeds.ts        starting list of subreddits
 src/redditapis.ts   calls RedditAPIs (with retry and cost counting)
 src/sync.ts         copies posts into Postgres
 src/titles.ts       reads comments, asks the AI, saves title ideas
+src/billing.ts      asks Anthropic what this key was billed
 src/prompt.ts       the original title prompt
 src/routes.ts       the API
 src/admin.html      the dashboard page

@@ -1,8 +1,9 @@
 // The API: what you can ask this service. Everything except /health needs the key.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { ANTHROPIC_API_KEY, API_KEY, PRICE_PER_CALL, TITLE_MODEL } from "./config";
-import { db, getLimits, setLimit, status, titleRunsThisMonth, usedThisMonth } from "./db";
-import { generateTitles, getPrompt, latestTitles, setPrompt, TitleError } from "./titles";
+import { db, getLimits, setLimit, status, titleRunsThisMonth, titleTokens, usedThisMonth } from "./db";
+import { getBilled } from "./billing";
+import { costUsd, generateTitles, getPrompt, latestTitles, setPrompt, TitleError } from "./titles";
 import { runSync, state } from "./sync";
 import { ADMIN_HEADERS, ADMIN_HTML } from "./admin";
 import { fail, json, sinceToUnix } from "./util";
@@ -90,18 +91,20 @@ async function settings(req: Request) {
       await setLimit("title_monthly_cap", n);
     }
   } else if (req.method !== "GET") return fail(405, "method not allowed");
-  const l = await getLimits(), used = await usedThisMonth(), titleUsed = await titleRunsThisMonth();
-  return json({ title_monthly_cap: l.titleCap, title_runs_this_month: titleUsed, title_runs_left: Math.max(0, l.titleCap - titleUsed), title_ai_ready: !!ANTHROPIC_API_KEY, title_model: TITLE_MODEL, monthly_cap_requests: l.monthlyCap, min_hours_between_runs: l.minHours, used_this_month: used, left_this_month: Math.max(0, l.monthlyCap - used), max_cost_per_month_usd: Math.round(l.monthlyCap * PRICE_PER_CALL * 10000) / 10000, price_per_request_usd: PRICE_PER_CALL });
+  const l = await getLimits(), used = await usedThisMonth(), titleUsed = await titleRunsThisMonth(), tk = await titleTokens();
+  return json({ title_monthly_cap: l.titleCap, title_runs_this_month: titleUsed, title_runs_left: Math.max(0, l.titleCap - titleUsed), title_ai_ready: !!ANTHROPIC_API_KEY, title_cost_this_month_usd: costUsd(tk.inMonth, tk.outMonth), title_cost_total_usd: costUsd(tk.inAll, tk.outAll), title_tokens_this_month: tk.inMonth + tk.outMonth, title_model: TITLE_MODEL, monthly_cap_requests: l.monthlyCap, min_hours_between_runs: l.minHours, used_this_month: used, left_this_month: Math.max(0, l.monthlyCap - used), max_cost_per_month_usd: Math.round(l.monthlyCap * PRICE_PER_CALL * 10000) / 10000, price_per_request_usd: PRICE_PER_CALL });
 }
 
 async function usage() {
   const a = await db`select count(*)::int as n, count(*) filter (where at > now() - interval '30 days')::int as n30, count(*) filter (where not ok)::int as bad from calls`;
   const d = await db`select to_char(at, 'YYYY-MM-DD') as day, count(*)::int as calls from calls where at > now() - interval '14 days' group by 1 order by 1 desc`;
+  const tk = await titleTokens();
   const p = await db`select count(*)::int as posts, count(distinct subreddit)::int as subreddits, max(first_seen) as newest_seen from posts`;
   return json({
     requests_total: a[0].n, requests_last_30_days: a[0].n30, failed_requests: a[0].bad,
     estimated_cost_usd_total: Math.round(a[0].n * PRICE_PER_CALL * 10000) / 10000,
     estimated_cost_usd_last_30_days: Math.round(a[0].n30 * PRICE_PER_CALL * 10000) / 10000,
+    title_cost_usd_total: costUsd(tk.inAll, tk.outAll),
     per_day: d, stored: p[0], last_sync: state.last || null, last_sync_result: state.result,
   });
 }
@@ -115,7 +118,7 @@ export async function handle(req: Request): Promise<Response> {
   if (!authorised(req)) return fail(401, "missing or wrong key");
   if (!status.ready) return fail(503, status.error || "database not ready");
   try {
-    if (path === "/" ) return json({ name: "reddit-api", endpoints: ["GET /admin (dashboard)", "GET /posts", "GET /posts/:id", "GET /posts/:id/titles", "POST /posts/:id/titles", "GET /prompt", "PUT /prompt", "GET /subreddits", "GET /sources", "POST /sources", "PATCH /sources/:id", "DELETE /sources/:id", "POST /sync", "GET /settings", "PUT /settings", "GET /usage", "GET /health"] });
+    if (path === "/" ) return json({ name: "reddit-api", endpoints: ["GET /admin (dashboard)", "GET /posts", "GET /posts/:id", "GET /posts/:id/titles", "POST /posts/:id/titles", "GET /prompt", "PUT /prompt", "GET /subreddits", "GET /sources", "POST /sources", "PATCH /sources/:id", "DELETE /sources/:id", "POST /sync", "GET /settings", "PUT /settings", "GET /usage", "GET /billing", "GET /health"] });
     if (path === "/posts" && req.method === "GET") return await listPosts(u);
     let m = path.match(/^\/posts\/([a-z0-9]{3,12})$/i);
     if (m && req.method === "GET") { const r = await db`select ${db.unsafe(POST_COLS)}, raw from posts where id = ${m[1]}`; return r.length ? json(r[0]) : fail(404, "no such post"); }
@@ -133,6 +136,7 @@ export async function handle(req: Request): Promise<Response> {
     if (path === "/sync" && req.method === "POST") return json(await runSync(u.searchParams.get("source") ? Number(u.searchParams.get("source")) : undefined, u.searchParams.get("force") === "1"));
     if (path === "/settings") return await settings(req);
     if (path === "/usage" && req.method === "GET") return await usage();
+    if (path === "/billing" && req.method === "GET") return json(await getBilled(u.searchParams.get("refresh") === "1"));
     return fail(404, "not found");
   } catch (e: any) {
     if (e instanceof TitleError) return fail(e.status, e.message);
