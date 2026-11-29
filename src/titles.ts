@@ -87,7 +87,7 @@ async function loadComments(post: any): Promise<{ list: Comment[]; note: string 
 }
 
 /* ---------- the AI call ---------- */
-async function askClaude(system: string, user: string): Promise<{ text: string; inTok: number; outTok: number }> {
+async function askClaude(system: string, user: string): Promise<{ text: string; inTok: number; outTok: number; cut: boolean }> {
   if (!ANTHROPIC_API_KEY) throw new TitleError("ANTHROPIC_API_KEY is not set on the server. Add it in Coolify and redeploy.", 503);
   let last = "";
   for (let i = 0; i < 2; i++) {
@@ -95,14 +95,14 @@ async function askClaude(system: string, user: string): Promise<{ text: string; 
       const r = await fetch(ANTHROPIC_BASE + "/v1/messages", {
         method: "POST",
         headers: { "x-api-key": ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model: TITLE_MODEL, max_tokens: 2000, system, messages: [{ role: "user", content: user }] }),
+        body: JSON.stringify({ model: TITLE_MODEL, max_tokens: 4096, system, messages: [{ role: "user", content: user }] }),
         signal: AbortSignal.timeout(90000),
       });
       if (r.ok) {
         const j: any = await r.json();
         const text = (j.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n").trim();
         if (!text) throw new TitleError("The AI returned an empty answer. Try again.", 502);
-        return { text, inTok: j.usage?.input_tokens ?? 0, outTok: j.usage?.output_tokens ?? 0 };
+        return { text, inTok: j.usage?.input_tokens ?? 0, outTok: j.usage?.output_tokens ?? 0, cut: j.stop_reason === "max_tokens" };
       }
       const body = (await r.text()).slice(0, 200);
       if (r.status === 401) throw new TitleError("The AI key was refused (check ANTHROPIC_API_KEY).", 502);
@@ -134,7 +134,7 @@ export function parseTitles(text: string): Title[] {
     }
   }
   for (const t of items) t.why = t.why.replace(/^\s+|\s+$/g, "").replace(/\*\*/g, "");
-  return items.length >= 2 ? items : [];
+  return items;
 }
 
 /* ---------- public ---------- */
@@ -177,10 +177,11 @@ export async function generateTitles(postId: string, regenerate: boolean) {
     const { prompt } = await getPrompt();
     const ai = await askClaude(prompt + FORMAT_RULES, user);
     const titles = parseTitles(ai.text);
+    const fullNote = [note, ai.cut ? "The AI's answer was cut off because it was too long, so the last title may be incomplete. Press Regenerate." : ""].filter(Boolean).join(" ");
     const ins = await db`insert into title_ideas (post_id, model, titles, raw_text, comments_used, note, input_tokens, output_tokens)
-      values (${postId}, ${TITLE_MODEL}, ${JSON.stringify(titles)}::text::jsonb, ${ai.text}, ${list.length}, ${note || null}, ${ai.inTok}, ${ai.outTok})
+      values (${postId}, ${TITLE_MODEL}, ${JSON.stringify(titles)}::text::jsonb, ${ai.text}, ${list.length}, ${fullNote || null}, ${ai.inTok}, ${ai.outTok})
       returning id, created_at`;
-    return { id: ins[0].id, created_at: ins[0].created_at, model: TITLE_MODEL, titles, raw_text: ai.text, comments_used: list.length, note: note || null, input_tokens: ai.inTok, output_tokens: ai.outTok, cost_usd: costUsd(ai.inTok, ai.outTok), cached: false };
+    return { id: ins[0].id, created_at: ins[0].created_at, model: TITLE_MODEL, titles, raw_text: ai.text, comments_used: list.length, note: fullNote || null, input_tokens: ai.inTok, output_tokens: ai.outTok, cost_usd: costUsd(ai.inTok, ai.outTok), cached: false };
   } finally {
     inFlight.delete(postId);
   }
