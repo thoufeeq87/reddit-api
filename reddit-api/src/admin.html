@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Reddit API dashboard</title>
+<style>
+:root{--ink:#0f1b3d;--brand:#2a4bff;--wash:#eef1ff;--line:#d9def0;--mint:#bff0d9;--coral:#ff7a6b;--sun:#ffc933;--mute:#5b6485}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#f7f8fd}
+[hidden]{display:none!important}
+h1{font-size:1.35rem;margin:0}
+h2{font-size:1.05rem;margin:0 0 .6rem}
+a{color:var(--brand)}
+.wrap{max-width:1100px;margin:0 auto;padding:1.2rem}
+header.top{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}
+.chips{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem}
+.chip{background:#fff;border:1px solid var(--line);border-radius:10px;padding:.5rem .8rem;min-width:130px}
+.chip b{display:block;font-size:1.15rem}
+.chip span{color:var(--mute);font-size:.8rem}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:1rem;margin-bottom:1rem}
+.tabs{display:flex;gap:.4rem;margin-bottom:1rem}
+.tab{border:1px solid var(--line);background:#fff;border-radius:999px;padding:.4rem 1rem;cursor:pointer;font:inherit;color:var(--ink)}
+.tab[aria-selected=true]{background:var(--brand);border-color:var(--brand);color:#fff}
+button,.btn{font:inherit;border:0;border-radius:9px;padding:.45rem .9rem;cursor:pointer;background:var(--brand);color:#fff}
+button.ghost{background:var(--wash);color:var(--ink)}
+button.danger{background:#fff;color:#c0392b;border:1px solid #f0c3bd}
+button:disabled{opacity:.55;cursor:wait}
+input,select{font:inherit;border:1px solid var(--line);border-radius:9px;padding:.42rem .6rem;background:#fff;color:var(--ink);max-width:100%}
+label{display:flex;flex-direction:column;gap:.2rem;font-size:.8rem;color:var(--mute)}
+.row{display:flex;gap:.7rem;flex-wrap:wrap;align-items:flex-end}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.5rem .45rem;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
+.scroll{overflow-x:auto}
+.pill{display:inline-block;border-radius:999px;padding:.05rem .55rem;font-size:.75rem;background:var(--wash)}
+.pill.ok{background:var(--mint)}.pill.bad{background:#ffd9d4}.pill.off{background:#e8e8ee;color:var(--mute)}
+.mute{color:var(--mute);font-size:.85rem}
+.msg{margin:.6rem 0 0;padding:.55rem .8rem;border-radius:9px;background:var(--wash)}
+.msg.err{background:#ffd9d4}.msg.good{background:var(--mint)}
+.sw{position:relative;width:40px;height:22px;display:inline-block}
+.sw input{opacity:0;width:0;height:0}
+.sw i{position:absolute;inset:0;background:#c9cee3;border-radius:22px;transition:.15s;cursor:pointer}
+.sw i:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
+.sw input:checked+i{background:var(--brand)}
+.sw input:checked+i:before{transform:translateX(18px)}
+.bar{height:10px;border-radius:6px;background:var(--wash);overflow:hidden;margin:.5rem 0}
+.bar i{display:block;height:100%;background:var(--brand)}
+.bar i.hot{background:var(--coral)}
+#login{max-width:380px;margin:12vh auto;padding:1.4rem}
+#login input{width:100%;margin:.6rem 0}
+.title{max-width:520px;overflow-wrap:anywhere}
+.modal{position:fixed;inset:0;background:rgba(15,27,61,.55);display:flex;align-items:flex-start;justify-content:center;padding:4vh 1rem;overflow:auto;z-index:10}
+.modal .box{background:#fff;border-radius:14px;max-width:760px;width:100%;padding:1.1rem 1.2rem;box-shadow:0 10px 40px rgba(15,27,61,.3)}
+.modal h2{margin-bottom:.2rem}
+.tcard{border:1px solid var(--line);border-radius:12px;padding:.7rem .85rem;margin:.7rem 0;background:#fbfcff}
+.tcard .tt{font-weight:650;font-size:1.02rem;overflow-wrap:anywhere}
+.tcard .why{white-space:pre-wrap;margin:.45rem 0;color:#2a355c;overflow-wrap:anywhere}
+.tcard .len{font-size:.75rem;color:var(--mute)}.tcard .len.over{color:#c0392b;font-weight:600}
+.raw{white-space:pre-wrap;background:#fbfcff;border:1px solid var(--line);border-radius:12px;padding:.7rem .85rem;overflow-wrap:anywhere}
+textarea{font:inherit;width:100%;min-height:260px;border:1px solid var(--line);border-radius:9px;padding:.5rem .6rem;color:var(--ink);resize:vertical}
+details>summary{cursor:pointer;font-weight:600}
+@media(max-width:640px){.hide-s{display:none}}
+</style>
+</head>
+<body>
+
+<section id="login" class="card" hidden>
+  <h1>Reddit API dashboard</h1>
+  <p class="mute">Enter your API key. It stays in this browser tab only and is cleared when you close it.</p>
+  <input id="keyin" type="password" autocomplete="off" placeholder="API key">
+  <button id="keybtn">Open dashboard</button>
+  <div id="loginmsg" class="msg err" hidden></div>
+</section>
+
+<main id="app" class="wrap" hidden>
+  <header class="top">
+    <h1>Reddit API dashboard</h1>
+    <div><button class="ghost" id="logout">Lock</button></div>
+  </header>
+
+  <div class="chips" id="chips"></div>
+
+  <div class="card" id="budget">
+    <h2>Spending limits</h2>
+    <div id="budtext"></div>
+    <div class="bar"><i id="budbar" style="width:0"></i></div>
+    <div id="titletext" class="mute"></div>
+    <form id="limform" class="row">
+      <label>Most requests per month<input id="l-cap" type="number" min="0" max="100000" style="width:130px"></label>
+      <label>Skip a source if it ran in the last (hours)<input id="l-hours" type="number" min="0" max="720" style="width:130px"></label>
+      <label>Most title-idea runs per month<input id="l-titles" type="number" min="0" max="100000" style="width:130px"></label>
+      <button type="submit" class="ghost">Save limits</button>
+    </form>
+    <p class="mute" style="margin:.6rem 0 0">One request costs about <span id="price">$0.0015</span> and each source uses one per sync. The cap is a hard stop: when it is reached, no more paid requests are made until next month or until you raise it. Retries and failed requests count too. A title-idea run reads the post's comments once (one paid request, saved afterwards) and then asks the AI; it never runs unless you click the button.</p>
+    <div id="limmsg" class="msg" hidden></div>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tab-sources" aria-selected="true">Sources</button>
+    <button class="tab" role="tab" id="tab-posts" aria-selected="false">Posts</button>
+  </div>
+
+  <section id="panel-sources">
+    <div class="card">
+      <h2>Add a place to read</h2>
+      <form id="addform" class="row">
+        <label>Type
+          <select id="f-kind"><option value="subreddit">Subreddit</option><option value="search">Keyword search</option></select>
+        </label>
+        <label id="l-sub">Subreddit (no r/)
+          <input id="f-sub" placeholder="SaaS" maxlength="21">
+        </label>
+        <label id="l-query" hidden>Keywords
+          <input id="f-query" placeholder="ai agents for solo founders" maxlength="200">
+        </label>
+        <label>Sort
+          <select id="f-sort"></select>
+        </label>
+        <label id="l-t">Time range
+          <select id="f-t"></select>
+        </label>
+        <label>Posts per sync
+          <input id="f-limit" type="number" min="1" max="100" value="50" style="width:90px">
+        </label>
+        <label>Note (optional)
+          <input id="f-note" maxlength="200" placeholder="what this is for">
+        </label>
+        <button type="submit" id="addbtn">Add</button>
+      </form>
+      <div id="addmsg" class="msg" hidden></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:.6rem">
+        <h2 style="margin:0">Sources</h2>
+        <div class="row"><button id="syncall">Sync all enabled now</button></div>
+      </div>
+      <p class="mute" style="margin-top:0">Each source costs one paid request per sync. Deleting a source keeps the posts already saved.</p>
+      <div id="syncmsg" class="msg" hidden></div>
+      <div class="scroll"><table id="srctable"><thead><tr>
+        <th>On</th><th>Where</th><th>Sort</th><th class="hide-s">Posts</th><th>Last run</th><th></th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <section id="panel-posts" hidden>
+    <div class="card">
+      <form id="pform" class="row">
+        <label>Subreddit(s)<input id="p-sub" placeholder="SaaS, SideProject"></label>
+        <label>Contains<input id="p-q" placeholder="invoice"></label>
+        <label>Min score<input id="p-score" type="number" min="0" style="width:90px"></label>
+        <label>Min comments<input id="p-comments" type="number" min="0" style="width:90px"></label>
+        <label>Newly saved in
+          <select id="p-seen"><option value="">any time</option><option value="1d">last day</option><option value="7d" selected>last 7 days</option><option value="30d">last 30 days</option></select>
+        </label>
+        <label>Sort
+          <select id="p-sort"><option value="score">Top score</option><option value="comments">Most comments</option><option value="new">Newest posted</option><option value="seen">Newly saved</option></select>
+        </label>
+        <button type="submit">Show</button>
+        <button type="button" class="ghost" id="pcopy">Copy as JSON</button>
+      </form>
+      <div id="pmsg" class="msg" hidden></div>
+    </div>
+    <div class="card">
+      <details id="promptbox">
+        <summary>Title prompt (what the AI is told)</summary>
+        <p class="mute">This is used every time you press "Generate title ideas". After it, the server always adds a short rule so the answer comes back as 5 numbered titles. Leave it empty and save to go back to the original.</p>
+        <textarea id="prompttext" maxlength="6000"></textarea>
+        <div class="row" style="margin-top:.5rem"><button id="promptsave">Save prompt</button><button class="ghost" id="promptreset">Reset to original</button></div>
+        <div id="promptmsg" class="msg" hidden></div>
+      </details>
+    </div>
+    <div class="card scroll">
+      <table id="ptable"><thead><tr><th>Post</th><th>Subreddit</th><th>Score</th><th>Comments</th><th>Posted</th><th>Title ideas</th></tr></thead><tbody></tbody></table>
+      <p><button class="ghost" id="more" hidden>Load more</button></p>
+    </div>
+  </section>
+</main>
+
+<div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="mtitle" hidden>
+  <div class="box">
+    <div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
+      <div><h2 id="mtitle">Title ideas</h2><div id="msub" class="mute"></div></div>
+      <button class="ghost" id="mclose">Close</button>
+    </div>
+    <div id="mmsg" class="msg" hidden></div>
+    <div id="mbody"></div>
+    <div class="row" id="mfoot" style="margin-top:.6rem" hidden>
+      <button class="ghost" id="mcopyall">Copy all titles</button>
+      <button class="ghost" id="mregen">Regenerate</button>
+      <span id="mmeta" class="mute"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var KEY = sessionStorage.getItem("rk") || "";
+  var $ = function (id) { return document.getElementById(id); };
+  var POST_SORTS = ["new", "hot", "top", "rising", "controversial", "best"];
+  var SEARCH_SORTS = ["relevance", "new", "hot", "top", "comments"];
+  var TIMES = ["hour", "day", "week", "month", "year", "all"];
+
+  function el(tag, attrs, kids) {
+    var n = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === "text") n.textContent = attrs[k]; else if (k === "class") n.className = attrs[k]; else n.setAttribute(k, attrs[k]);
+    });
+    (kids || []).forEach(function (c) { n.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return n;
+  }
+  function msg(id, text, kind) {
+    var m = $(id); m.textContent = text; m.className = "msg" + (kind ? " " + kind : ""); m.hidden = !text;
+  }
+  function ago(sec) {
+    if (!sec) return "";
+    var d = Math.max(0, Date.now() / 1000 - sec);
+    if (d < 3600) return Math.round(d / 60) + " min ago";
+    if (d < 86400) return Math.round(d / 3600) + " h ago";
+    return Math.round(d / 86400) + " d ago";
+  }
+  function agoIso(iso) { return iso ? ago(Date.parse(iso) / 1000) : "never"; }
+
+  async function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ "x-api-key": KEY }, opts.headers || {});
+    if (opts.body && typeof opts.body !== "string") { opts.body = JSON.stringify(opts.body); opts.headers["content-type"] = "application/json"; }
+    var r = await fetch(path, opts);
+    var d = await r.json().catch(function () { return {}; });
+    if (r.status === 401) { lock("Wrong or missing key."); throw new Error("Wrong key"); }
+    if (!r.ok) throw new Error(d.error || ("Error " + r.status));
+    return d;
+  }
+
+  function lock(text) {
+    KEY = ""; sessionStorage.removeItem("rk");
+    $("app").hidden = true; $("login").hidden = false;
+    msg("loginmsg", text || "", "err");
+  }
+
+  async function unlock() {
+    try {
+      await api("/usage");
+      sessionStorage.setItem("rk", KEY);
+      $("login").hidden = true; $("app").hidden = false;
+      await refreshAll();
+    } catch (e) { if (KEY) { msg("loginmsg", e.message, "err"); } }
+  }
+
+  /* ---------- limits ---------- */
+  var LIM = null, enabledCount = 0;
+  async function loadLimits() {
+    LIM = await api("/settings");
+    var pct = LIM.monthly_cap_requests ? Math.min(100, Math.round(LIM.used_this_month * 100 / LIM.monthly_cap_requests)) : 100;
+    var spent = (LIM.used_this_month * LIM.price_per_request_usd).toFixed(4);
+    $("budtext").textContent = "This month: " + LIM.used_this_month + " of " + LIM.monthly_cap_requests + " requests used (about $" + spent + " of at most $" + LIM.max_cost_per_month_usd.toFixed(4) + "). " + LIM.left_this_month + " left.";
+    var bar = $("budbar"); bar.style.width = pct + "%"; bar.className = pct >= 80 ? "hot" : "";
+    $("price").textContent = "$" + LIM.price_per_request_usd;
+    if (document.activeElement !== $("l-cap")) $("l-cap").value = LIM.monthly_cap_requests;
+    if (document.activeElement !== $("l-hours")) $("l-hours").value = LIM.min_hours_between_runs;
+    if (document.activeElement !== $("l-titles")) $("l-titles").value = LIM.title_monthly_cap;
+    $("titletext").textContent = "Title ideas this month: " + LIM.title_runs_this_month + " of " + LIM.title_monthly_cap + " runs used." + (LIM.title_ai_ready ? "" : " The AI key (ANTHROPIC_API_KEY) is not set yet, so the button will not work.");
+  }
+  async function saveLimits(ev) {
+    ev.preventDefault();
+    try {
+      await api("/settings", { method: "PUT", body: { monthly_cap_requests: Number($("l-cap").value), min_hours_between_runs: Number($("l-hours").value), title_monthly_cap: Number($("l-titles").value) } });
+      msg("limmsg", "Saved.", "good"); await loadLimits();
+    } catch (e) { msg("limmsg", e.message, "err"); }
+  }
+
+  /* ---------- stats ---------- */
+  async function loadStats() {
+    var u = await api("/usage");
+    var box = $("chips"); box.textContent = "";
+    [[u.stored.posts, "posts saved"], [u.stored.subreddits, "subreddits"], [u.requests_last_30_days, "requests, 30 days"],
+     ["$" + u.estimated_cost_usd_last_30_days.toFixed(4), "estimated cost, 30 days"], [u.last_sync ? agoIso(u.last_sync) : "not yet", "last sync (since restart)"]]
+      .forEach(function (c) { box.appendChild(el("div", { class: "chip" }, [el("b", { text: String(c[0]) }), el("span", { text: c[1] })])); });
+  }
+
+  /* ---------- sources ---------- */
+  function fillSelect(sel, list, any) {
+    sel.textContent = "";
+    if (any) sel.appendChild(el("option", { value: "", text: any }));
+    list.forEach(function (v) { sel.appendChild(el("option", { value: v, text: v })); });
+  }
+  function syncForm() {
+    var search = $("f-kind").value === "search";
+    $("l-query").hidden = !search;
+    $("l-sub").firstChild.textContent = search ? "Only in this subreddit (optional)" : "Subreddit (no r/)";
+    fillSelect($("f-sort"), search ? SEARCH_SORTS : POST_SORTS);
+    $("f-sort").value = search ? "relevance" : "top";
+    fillSelect($("f-t"), TIMES, "any");
+    $("f-t").value = "week";
+  }
+
+  async function loadSources() {
+    var d = await api("/sources");
+    enabledCount = d.sources.filter(function (s) { return s.enabled; }).length;
+    var tb = $("srctable").querySelector("tbody"); tb.textContent = "";
+    if (!d.sources.length) { tb.appendChild(el("tr", {}, [el("td", { colspan: "6", class: "mute", text: "No sources yet. Add one above." })])); return; }
+    d.sources.forEach(function (s) {
+      var where = s.kind === "subreddit" ? "r/" + s.subreddit : "Search: " + s.query + (s.subreddit ? " (in r/" + s.subreddit + ")" : "");
+      var cb = el("input", { type: "checkbox" }); cb.checked = s.enabled;
+      cb.addEventListener("change", async function () {
+        try { await api("/sources/" + s.id, { method: "PATCH", body: { enabled: cb.checked } }); await loadSources(); }
+        catch (e) { msg("syncmsg", e.message, "err"); cb.checked = !cb.checked; }
+      });
+      var sw = el("label", { class: "sw", title: "Include in syncs" }, [cb, el("i")]);
+      var status = s.last_status || "never run";
+      var pill = el("span", { class: "pill " + (!s.last_status ? "" : status.indexOf("error") === 0 ? "bad" : "ok"), text: status.length > 70 ? status.slice(0, 70) + "..." : status });
+      var run = el("button", { class: "ghost", text: "Run" });
+      run.addEventListener("click", function () { doSync(s.id, run); });
+      var del = el("button", { class: "danger", text: "Delete" });
+      del.addEventListener("click", async function () {
+        if (!confirm("Delete " + where + "? Posts already saved are kept.")) return;
+        try { await api("/sources/" + s.id, { method: "DELETE" }); await loadSources(); } catch (e) { msg("syncmsg", e.message, "err"); }
+      });
+      var tr = el("tr", {}, [
+        el("td", {}, [sw]),
+        el("td", {}, [el("div", { class: "title", text: where }), el("div", { class: "mute", text: s.note || "" })]),
+        el("td", { text: s.sort + (s.t ? " / " + s.t : "") }),
+        el("td", { class: "hide-s", text: String(s.limit_n) }),
+        el("td", {}, [pill, el("div", { class: "mute", text: agoIso(s.last_run) })]),
+        el("td", {}, [run, document.createTextNode(" "), del])
+      ]);
+      if (!s.enabled) tr.style.opacity = ".6";
+      tb.appendChild(tr);
+    });
+  }
+
+  async function doSync(id, btn) {
+    if (!id && LIM) {
+      var cost = (enabledCount * LIM.price_per_request_usd).toFixed(4);
+      if (!confirm("Sync all enabled sources?\n\nUp to " + enabledCount + " paid requests (about $" + cost + "). Sources that ran in the last " + LIM.min_hours_between_runs + " hours are skipped, and the monthly cap still applies.")) return;
+    }
+    var b = btn || $("syncall"); var old = b.textContent; b.disabled = true; b.textContent = "Syncing...";
+    msg("syncmsg", "Fetching from RedditAPIs. This can take a few seconds per source.", "");
+    try {
+      var r = await api("/sync" + (id ? "?source=" + id : ""), { method: "POST" });
+      if (r.error) throw new Error(r.error);
+      var rested = r.rested || [];
+      var bad = (r.sources || []).filter(function (x) { return !x.ok; });
+      var t = r.calls + " paid request(s), " + r.added + " new posts, " + r.updated + " updated" + (r.skipped ? ", " + r.skipped + " skipped (adult)" : "") + ".";
+      if (rested.length) t += " Skipped because they ran recently: " + rested.join(", ") + ".";
+      if (r.stopped) t += " Stopped: " + r.stopped + ".";
+      if (bad.length) t += " Problems: " + bad.map(function (x) { return x.source + " - " + x.error; }).join("; ");
+      msg("syncmsg", t, bad.length || r.stopped ? "err" : "good");
+      await Promise.all([loadSources(), loadStats(), loadLimits()]);
+    } catch (e) { msg("syncmsg", e.message, "err"); await loadLimits().catch(function () {}); }
+    b.disabled = false; b.textContent = old;
+  }
+
+  async function addSource(ev) {
+    ev.preventDefault();
+    var kind = $("f-kind").value;
+    var body = { kind: kind, sort: $("f-sort").value, limit: Number($("f-limit").value) || 50, note: $("f-note").value.trim() };
+    var sub = $("f-sub").value.trim().replace(/^\/?r\//i, "");
+    if (sub) body.subreddit = sub;
+    if (kind === "search") body.query = $("f-query").value.trim();
+    if ($("f-t").value) body.t = $("f-t").value;
+    $("addbtn").disabled = true;
+    try {
+      await api("/sources", { method: "POST", body: body });
+      msg("addmsg", "Added. Press Run on it, or Sync all.", "good");
+      $("f-sub").value = ""; $("f-query").value = ""; $("f-note").value = "";
+      await loadSources();
+    } catch (e) { msg("addmsg", e.message, "err"); }
+    $("addbtn").disabled = false;
+  }
+
+  /* ---------- posts ---------- */
+  var offset = 0, lastPosts = [];
+  function postsQuery(off) {
+    var p = new URLSearchParams();
+    var map = { subreddit: "p-sub", q: "p-q", min_score: "p-score", min_comments: "p-comments", seen_since: "p-seen", sort: "p-sort" };
+    Object.keys(map).forEach(function (k) { var v = $(map[k]).value.trim(); if (v) p.set(k, k === "subreddit" ? v.replace(/\s+/g, "") : v); });
+    p.set("limit", "50"); p.set("offset", String(off));
+    return "/posts?" + p.toString();
+  }
+  async function loadPosts(reset) {
+    if (reset) { offset = 0; lastPosts = []; $("ptable").querySelector("tbody").textContent = ""; }
+    try {
+      var d = await api(postsQuery(offset));
+      var tb = $("ptable").querySelector("tbody");
+      d.posts.forEach(function (p) {
+        lastPosts.push(p);
+        var link = el("a", { href: p.permalink || "#", target: "_blank", rel: "noopener noreferrer", text: p.title });
+        var snippet = (p.text || "").replace(/\s+/g, " ").slice(0, 160);
+        tb.appendChild(el("tr", {}, [
+          el("td", { class: "title" }, [link, el("div", { class: "mute", text: snippet })]),
+          el("td", { text: "r/" + p.subreddit }), el("td", { text: String(p.score) }), el("td", { text: String(p.comments) }), el("td", { text: ago(p.created_utc) }),
+          el("td", {}, [titleButton(p)])
+        ]));
+      });
+      offset += d.count;
+      $("more").hidden = offset >= d.total;
+      msg("pmsg", d.total + " post(s) match. Showing " + offset + ".", "");
+    } catch (e) { msg("pmsg", e.message, "err"); }
+  }
+
+  /* ---------- title ideas ---------- */
+  var cur = null; // the post shown in the popup
+  function titleButton(p) {
+    var b = el("button", { class: p.has_titles ? "ghost" : "", text: p.has_titles ? "View title ideas" : "Generate title ideas" });
+    b.addEventListener("click", function () { openTitles(p, b); });
+    return b;
+  }
+  function closeModal() { $("modal").hidden = true; cur = null; }
+  function showResult(r) {
+    var body = $("mbody"); body.textContent = "";
+    var list = r.titles || [];
+    if (list.length) {
+      list.forEach(function (t) {
+        var len = el("span", { class: "len" + (t.title.length > 70 ? " over" : ""), text: t.title.length + " characters" });
+        var copy = el("button", { class: "ghost", text: "Copy title" });
+        copy.addEventListener("click", function () { copyText(t.title, copy); });
+        body.appendChild(el("div", { class: "tcard" }, [
+          el("div", { class: "tt", text: t.n + ". " + t.title }), len,
+          el("div", { class: "why", text: t.why }), copy
+        ]));
+      });
+    } else {
+      body.appendChild(el("div", { class: "mute", text: "The AI did not use the numbered format, so here is its answer as it came:" }));
+      body.appendChild(el("div", { class: "raw", text: r.raw_text || "" }));
+    }
+    var tok = (r.input_tokens || 0) + (r.output_tokens || 0);
+    $("mmeta").textContent = (r.comments_used || 0) + " comment(s) used, " + tok.toLocaleString() + " AI tokens, " + (r.model || "") + ", " + (r.created_at ? agoIso(r.created_at) : "");
+    $("mfoot").hidden = false;
+    msg("mmsg", r.note || "", r.note ? "err" : "");
+  }
+  async function runTitles(p, regenerate) {
+    cur = p; $("modal").hidden = false; $("mbody").textContent = ""; $("mfoot").hidden = true;
+    $("msub").textContent = "r/" + p.subreddit + ": " + p.title;
+    msg("mmsg", regenerate ? "Writing new titles..." : "Reading the comments and writing titles. This takes about 10 to 30 seconds.", "");
+    $("mregen").disabled = true;
+    try {
+      var r = await api("/posts/" + p.id + "/titles" + (regenerate ? "?regenerate=1" : ""), { method: "POST" });
+      showResult(r);
+      if (!r.cached) { p.has_titles = true; loadLimits().catch(function () {}); loadStats().catch(function () {}); }
+      return true;
+    } catch (e) { msg("mmsg", e.message, "err"); return false; }
+    finally { $("mregen").disabled = false; }
+  }
+  async function openTitles(p, btn) {
+    var old = btn.textContent; btn.disabled = true;
+    var ok = await runTitles(p, false);
+    btn.disabled = false;
+    if (ok && p.has_titles) { btn.textContent = "View title ideas"; btn.className = "ghost"; } else btn.textContent = old;
+  }
+  async function copyText(text, btn) {
+    var old = btn ? btn.textContent : "";
+    try { await navigator.clipboard.writeText(text); if (btn) { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = old; }, 1200); } }
+    catch (e) { msg("mmsg", "Could not copy. Your browser blocked it.", "err"); }
+  }
+  async function loadPrompt() {
+    try { var d = await api("/prompt"); $("prompttext").value = d.prompt; $("prompttext").dataset.def = d.default_prompt; } catch (e) { msg("promptmsg", e.message, "err"); }
+  }
+  async function savePrompt(reset) {
+    try {
+      await api("/prompt", { method: "PUT", body: { prompt: reset ? "" : $("prompttext").value } });
+      await loadPrompt(); msg("promptmsg", reset ? "Back to the original prompt." : "Saved. New runs use it.", "good");
+    } catch (e) { msg("promptmsg", e.message, "err"); }
+  }
+
+  function tab(name) {
+    ["sources", "posts"].forEach(function (n) {
+      $("panel-" + n).hidden = n !== name; $("tab-" + n).setAttribute("aria-selected", String(n === name));
+    });
+    if (name === "posts" && !lastPosts.length) loadPosts(true);
+  }
+
+  async function refreshAll() { await Promise.all([loadStats(), loadSources(), loadLimits()]); }
+
+  /* ---------- wire up ---------- */
+  $("keybtn").addEventListener("click", function () { KEY = $("keyin").value.trim(); $("keyin").value = ""; unlock(); });
+  $("keyin").addEventListener("keydown", function (e) { if (e.key === "Enter") $("keybtn").click(); });
+  $("logout").addEventListener("click", function () { lock(""); });
+  $("f-kind").addEventListener("change", syncForm);
+  $("addform").addEventListener("submit", addSource);
+  $("limform").addEventListener("submit", saveLimits);
+  $("syncall").addEventListener("click", function () { doSync(0); });
+  $("tab-sources").addEventListener("click", function () { tab("sources"); });
+  $("tab-posts").addEventListener("click", function () { tab("posts"); });
+  $("pform").addEventListener("submit", function (e) { e.preventDefault(); loadPosts(true); });
+  $("more").addEventListener("click", function () { loadPosts(false); });
+  $("pcopy").addEventListener("click", async function () {
+    try { await navigator.clipboard.writeText(JSON.stringify(lastPosts, null, 2)); msg("pmsg", "Copied " + lastPosts.length + " post(s) as JSON.", "good"); }
+    catch (e) { msg("pmsg", "Could not copy. Your browser blocked it.", "err"); }
+  });
+
+  $("mclose").addEventListener("click", closeModal);
+  $("modal").addEventListener("click", function (e) { if (e.target === $("modal")) closeModal(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("modal").hidden) closeModal(); });
+  $("mregen").addEventListener("click", function () {
+    if (!cur) return;
+    if (!confirm("Write new title ideas for this post?\n\nThis uses the AI again and counts toward this month's title-idea runs. The comments are not fetched again.")) return;
+    runTitles(cur, true);
+  });
+  $("mcopyall").addEventListener("click", function () {
+    var t = Array.prototype.map.call(document.querySelectorAll("#mbody .tt"), function (n) { return n.textContent; }).join("\n");
+    copyText(t || ($("mbody").textContent || ""), $("mcopyall"));
+  });
+  $("promptsave").addEventListener("click", function () { savePrompt(false); });
+  $("promptreset").addEventListener("click", function () { if (confirm("Go back to the original prompt?")) savePrompt(true); });
+  $("promptbox").addEventListener("toggle", function () { if ($("promptbox").open) loadPrompt(); });
+
+  syncForm();
+  if (KEY) unlock(); else $("login").hidden = false;
+})();
+</script>
+</body>
+</html>
