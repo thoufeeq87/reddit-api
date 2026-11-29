@@ -1,6 +1,6 @@
 // Copies posts from RedditAPIs into Postgres, one request per source, with a hard cap on requests per run.
 import { ALLOW_NSFW, CALL_GAP_MS, MAX_CALLS_PER_SYNC } from "./config";
-import { db } from "./db";
+import { db, getLimits, usedThisMonth } from "./db";
 import { fetchSource, RaError, type Source } from "./redditapis";
 import { errText, sleep } from "./util";
 
@@ -34,7 +34,7 @@ async function save(posts: any[]) {
     if (!p.id || !p.title || !p.subreddit) { skipped++; continue; }
     if (p.over18 && !ALLOW_NSFW) { skipped++; continue; }
     const rows = await db`insert into posts (id, subreddit, title, author, text, url, permalink, score, comments, upvote_ratio, over_18, is_self, flair, created_utc, raw)
-      values (${p.id}, ${p.subreddit}, ${p.title}, ${p.author}, ${p.text}, ${p.url}, ${p.permalink}, ${p.score}, ${p.comments}, ${p.ratio}, ${p.over18}, ${p.isSelf}, ${p.flair}, ${p.created}, ${JSON.stringify(raw)}::jsonb)
+      values (${p.id}, ${p.subreddit}, ${p.title}, ${p.author}, ${p.text}, ${p.url}, ${p.permalink}, ${p.score}, ${p.comments}, ${p.ratio}, ${p.over18}, ${p.isSelf}, ${p.flair}, ${p.created}, ${JSON.stringify(raw)}::text::jsonb)
       on conflict (id) do update set
         title = excluded.title, score = excluded.score, comments = excluded.comments, upvote_ratio = excluded.upvote_ratio,
         text = case when excluded.text <> '' then excluded.text else posts.text end,
@@ -45,20 +45,32 @@ async function save(posts: any[]) {
   return { added, updated, skipped };
 }
 
-export async function runSync(onlyId?: number) {
+export async function runSync(onlyId?: number, force = false) {
   if (state.running) return { error: "a sync is already running" };
   state.running = true;
   const started = Date.now();
-  const out: any = { calls: 0, added: 0, updated: 0, skipped: 0, sources: [] as any[], stopped: "" };
+  const out: any = { calls: 0, added: 0, updated: 0, skipped: 0, sources: [] as any[], stopped: "", rested: [] as string[] };
   try {
+    const limits = await getLimits();
+    const used = await usedThisMonth();
+    const left = limits.monthlyCap - used;
+    if (left <= 0) {
+      out.error = `Monthly cap reached: ${used} of ${limits.monthlyCap} requests used this month. Raise the cap in the dashboard or wait for next month.`;
+      return out;
+    }
+    const budget = Math.min(MAX_CALLS_PER_SYNC, left);
     const sources: Source[] = onlyId
       ? await db`select * from sources where id = ${onlyId}`
       : await db`select * from sources where enabled order by id`;
     for (const s of sources) {
-      if (out.calls >= MAX_CALLS_PER_SYNC) { out.stopped = `reached MAX_CALLS_PER_SYNC (${MAX_CALLS_PER_SYNC})`; break; }
       const label = s.kind === "subreddit" ? `r/${s.subreddit}` : `search "${s.query}"`;
+      if (out.calls >= budget) { out.stopped = left < MAX_CALLS_PER_SYNC ? `monthly cap reached (${limits.monthlyCap} requests)` : `reached MAX_CALLS_PER_SYNC (${MAX_CALLS_PER_SYNC})`; break; }
+      // Syncing everything skips sources that ran recently, so a double click never costs twice.
+      if (!onlyId && !force && s.last_run && limits.minHours > 0 && Date.now() - new Date(s.last_run).getTime() < limits.minHours * 3600 * 1000) {
+        out.rested.push(label); continue;
+      }
       try {
-        const f = await fetchSource(s);
+        const f = await fetchSource(s, budget - out.calls);
         out.calls += f.attempts;
         const r = await save(f.posts);
         out.added += r.added; out.updated += r.updated; out.skipped += r.skipped;
@@ -66,7 +78,7 @@ export async function runSync(onlyId?: number) {
         await db`insert into calls (source_id, ok, http_status, items) values (${s.id}, true, ${f.httpStatus}, ${f.posts.length})`;
         await db`update sources set last_run = now(), last_status = ${"ok, " + f.posts.length + " posts"} where id = ${s.id}`;
       } catch (e: any) {
-        const attempts = e instanceof RaError ? e.attempts : 1;
+        const attempts = e instanceof RaError ? Math.max(1, e.attempts) : 1;
         out.calls += attempts;
         const msg = errText(e);
         out.sources.push({ id: s.id, source: label, ok: false, error: msg });

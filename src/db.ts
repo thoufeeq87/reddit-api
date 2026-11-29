@@ -1,5 +1,5 @@
 // Postgres: tables, defaults, and a connection that waits until the database is ready.
-import { DATABASE_URL, SEED_DEFAULTS } from "./config";
+import { DATABASE_URL, MIN_HOURS_BETWEEN_RUNS, MONTHLY_MAX_REQUESTS, SEED_DEFAULTS, TITLE_MONTHLY_MAX } from "./config";
 import { sleep, errText } from "./util";
 import { SEEDS } from "./seeds";
 
@@ -52,6 +52,26 @@ async function init() {
     items int not null default 0,
     note text
   )`;
+  await db`create table if not exists settings (key text primary key, value text not null)`;
+  await db`alter table posts add column if not exists comments_json jsonb`;
+  await db`alter table posts add column if not exists comments_fetched timestamptz`;
+  await db`create table if not exists title_ideas (
+    id serial primary key,
+    post_id text not null,
+    created_at timestamptz not null default now(),
+    model text not null,
+    titles jsonb not null default '[]'::jsonb,
+    raw_text text not null default '',
+    comments_used int not null default 0,
+    note text,
+    input_tokens int not null default 0,
+    output_tokens int not null default 0
+  )`;
+  await db`create index if not exists title_ideas_post on title_ideas (post_id, created_at desc)`;
+  // Older rows stored JSON as one long string inside jsonb. Turn them into real JSON (does nothing when already fixed).
+  await db`update posts set raw = (raw #>> '{}')::jsonb where jsonb_typeof(raw) = 'string'`;
+  await db`update posts set comments_json = (comments_json #>> '{}')::jsonb where jsonb_typeof(comments_json) = 'string'`;
+  await db`update title_ideas set titles = (titles #>> '{}')::jsonb where jsonb_typeof(titles) = 'string'`;
   if (SEED_DEFAULTS) {
     const n = await db`select count(*)::int as n from sources`;
     if (n[0].n === 0) {
@@ -71,3 +91,39 @@ export async function connect() {
     catch (e) { status.error = "database not ready: " + errText(e); await sleep(10000); }
   }
 }
+
+// Limits that protect your credits. A value saved in the dashboard overrides the environment default.
+export async function getLimits() {
+  const rows = await db`select key, value from settings`;
+  const m = new Map<string, string>(rows.map((r: any) => [r.key, r.value]));
+  return {
+    monthlyCap: Number(m.get("monthly_cap_requests") ?? MONTHLY_MAX_REQUESTS),
+    minHours: Number(m.get("min_hours_between_runs") ?? MIN_HOURS_BETWEEN_RUNS),
+    titleCap: Number(m.get("title_monthly_cap") ?? TITLE_MONTHLY_MAX),
+  };
+}
+
+export async function setLimit(key: "monthly_cap_requests" | "min_hours_between_runs" | "title_monthly_cap", value: number) {
+  await db`insert into settings (key, value) values (${key}, ${String(value)}) on conflict (key) do update set value = excluded.value`;
+}
+
+// Paid requests made so far this calendar month (UTC).
+export async function usedThisMonth(): Promise<number> {
+  const r = await db`select count(*)::int as n from calls where at >= date_trunc('month', now())`;
+  return r[0].n;
+}
+
+// AI title runs made so far this calendar month (UTC). Regenerating counts again.
+export async function titleRunsThisMonth(): Promise<number> {
+  const r = await db`select count(*)::int as n from title_ideas where created_at >= date_trunc('month', now())`;
+  return r[0].n;
+}
+
+export async function getSetting(key: string): Promise<string | null> {
+  const r = await db`select value from settings where key = ${key}`;
+  return r.length ? r[0].value : null;
+}
+export async function putSetting(key: string, value: string) {
+  await db`insert into settings (key, value) values (${key}, ${value}) on conflict (key) do update set value = excluded.value`;
+}
+export async function deleteSetting(key: string) { await db`delete from settings where key = ${key}`; }

@@ -1,7 +1,8 @@
 // The API: what you can ask this service. Everything except /health needs the key.
 import { createHash, timingSafeEqual } from "node:crypto";
-import { API_KEY, PRICE_PER_CALL } from "./config";
-import { db, status } from "./db";
+import { ANTHROPIC_API_KEY, API_KEY, PRICE_PER_CALL, TITLE_MODEL } from "./config";
+import { db, getLimits, setLimit, status, titleRunsThisMonth, usedThisMonth } from "./db";
+import { generateTitles, getPrompt, latestTitles, setPrompt, TitleError } from "./titles";
 import { runSync, state } from "./sync";
 import { ADMIN_HEADERS, ADMIN_HTML } from "./admin";
 import { fail, json, sinceToUnix } from "./util";
@@ -19,7 +20,7 @@ const TIMES = new Set(["hour", "day", "week", "month", "year", "all"]);
 const SUB = /^[A-Za-z0-9_]{2,21}$/;
 const num = (v: string | null, d: number, min: number, max: number) => Math.min(max, Math.max(min, Math.trunc(Number(v ?? d)) || d));
 
-const POST_COLS = "id, subreddit, title, author, text, url, permalink, score, comments, upvote_ratio, over_18, is_self, flair, created_utc, to_timestamp(created_utc) as created_at, first_seen, last_seen";
+const POST_COLS = "id, subreddit, title, author, text, url, permalink, score, comments, upvote_ratio, over_18, is_self, flair, created_utc, to_timestamp(created_utc) as created_at, first_seen, last_seen, exists(select 1 from title_ideas t where t.post_id = posts.id) as has_titles";
 
 async function listPosts(u: URL) {
   const where: string[] = []; const args: any[] = [];
@@ -70,6 +71,29 @@ async function sources(req: Request, id: number | null) {
   return fail(405, "method not allowed");
 }
 
+async function settings(req: Request) {
+  if (req.method === "PUT") {
+    const b: any = await req.json().catch(() => null); if (!b) return fail(400, "send JSON");
+    if (b.monthly_cap_requests !== undefined) {
+      const n = Math.trunc(Number(b.monthly_cap_requests));
+      if (!(n >= 0 && n <= 100000)) return fail(400, "monthly_cap_requests must be 0 to 100000");
+      await setLimit("monthly_cap_requests", n);
+    }
+    if (b.min_hours_between_runs !== undefined) {
+      const n = Math.trunc(Number(b.min_hours_between_runs));
+      if (!(n >= 0 && n <= 720)) return fail(400, "min_hours_between_runs must be 0 to 720");
+      await setLimit("min_hours_between_runs", n);
+    }
+    if (b.title_monthly_cap !== undefined) {
+      const n = Math.trunc(Number(b.title_monthly_cap));
+      if (!(n >= 0 && n <= 100000)) return fail(400, "title_monthly_cap must be 0 to 100000");
+      await setLimit("title_monthly_cap", n);
+    }
+  } else if (req.method !== "GET") return fail(405, "method not allowed");
+  const l = await getLimits(), used = await usedThisMonth(), titleUsed = await titleRunsThisMonth();
+  return json({ title_monthly_cap: l.titleCap, title_runs_this_month: titleUsed, title_runs_left: Math.max(0, l.titleCap - titleUsed), title_ai_ready: !!ANTHROPIC_API_KEY, title_model: TITLE_MODEL, monthly_cap_requests: l.monthlyCap, min_hours_between_runs: l.minHours, used_this_month: used, left_this_month: Math.max(0, l.monthlyCap - used), max_cost_per_month_usd: Math.round(l.monthlyCap * PRICE_PER_CALL * 10000) / 10000, price_per_request_usd: PRICE_PER_CALL });
+}
+
 async function usage() {
   const a = await db`select count(*)::int as n, count(*) filter (where at > now() - interval '30 days')::int as n30, count(*) filter (where not ok)::int as bad from calls`;
   const d = await db`select to_char(at, 'YYYY-MM-DD') as day, count(*)::int as calls from calls where at > now() - interval '14 days' group by 1 order by 1 desc`;
@@ -91,17 +115,27 @@ export async function handle(req: Request): Promise<Response> {
   if (!authorised(req)) return fail(401, "missing or wrong key");
   if (!status.ready) return fail(503, status.error || "database not ready");
   try {
-    if (path === "/" ) return json({ name: "reddit-api", endpoints: ["GET /admin (dashboard)", "GET /posts", "GET /posts/:id", "GET /subreddits", "GET /sources", "POST /sources", "PATCH /sources/:id", "DELETE /sources/:id", "POST /sync", "GET /usage", "GET /health"] });
+    if (path === "/" ) return json({ name: "reddit-api", endpoints: ["GET /admin (dashboard)", "GET /posts", "GET /posts/:id", "GET /posts/:id/titles", "POST /posts/:id/titles", "GET /prompt", "PUT /prompt", "GET /subreddits", "GET /sources", "POST /sources", "PATCH /sources/:id", "DELETE /sources/:id", "POST /sync", "GET /settings", "PUT /settings", "GET /usage", "GET /health"] });
     if (path === "/posts" && req.method === "GET") return await listPosts(u);
     let m = path.match(/^\/posts\/([a-z0-9]{3,12})$/i);
     if (m && req.method === "GET") { const r = await db`select ${db.unsafe(POST_COLS)}, raw from posts where id = ${m[1]}`; return r.length ? json(r[0]) : fail(404, "no such post"); }
+    m = path.match(/^\/posts\/([a-z0-9]{3,12})\/titles$/i);
+    if (m && req.method === "GET") return json((await latestTitles(m[1])) ?? { titles: null });
+    if (m && req.method === "POST") return json(await generateTitles(m[1], u.searchParams.get("regenerate") === "1"));
+    if (path === "/prompt" && req.method === "GET") return json(await getPrompt());
+    if (path === "/prompt" && req.method === "PUT") {
+      const b: any = await req.json().catch(() => null); if (!b || typeof b.prompt !== "string") return fail(400, "send {prompt: \"...\"} (empty text resets to the default)");
+      await setPrompt(b.prompt); return json(await getPrompt());
+    }
     if (path === "/subreddits" && req.method === "GET") return json({ subreddits: await db`select subreddit, count(*)::int as posts, max(to_timestamp(created_utc)) as newest_post, max(first_seen) as last_seen from posts group by subreddit order by posts desc` });
     m = path.match(/^\/sources(?:\/(\d+))?$/);
     if (m) return await sources(req, m[1] ? Number(m[1]) : null);
-    if (path === "/sync" && req.method === "POST") return json(await runSync(u.searchParams.get("source") ? Number(u.searchParams.get("source")) : undefined));
+    if (path === "/sync" && req.method === "POST") return json(await runSync(u.searchParams.get("source") ? Number(u.searchParams.get("source")) : undefined, u.searchParams.get("force") === "1"));
+    if (path === "/settings") return await settings(req);
     if (path === "/usage" && req.method === "GET") return await usage();
     return fail(404, "not found");
   } catch (e: any) {
+    if (e instanceof TitleError) return fail(e.status, e.message);
     return fail(500, "something went wrong");
   }
 }
